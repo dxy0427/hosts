@@ -3,7 +3,7 @@
 set -e
 
 # ==========================================
-# Nginx IP 拦截脚本
+# Nginx IP 拦截脚本（ssl_reject_handshake 版）
 # 自动适配: Debian/Ubuntu/Alpine
 # ==========================================
 
@@ -47,45 +47,17 @@ echo "========================================"
 printf "请输入 [1/2]："
 read choice
 
-# 函数：安装 OpenSSL
-install_openssl() {
-    if [ "$OS_TYPE" = "alpine" ]; then
-        apk add openssl
-    else
-        apt-get update && apt-get install -y openssl
-    fi
-}
-
-# 函数：生成证书
-generate_cert() {
-    local ssl_dir="/etc/nginx/ssl"
-    mkdir -p "$ssl_dir"
-    chmod 700 "$ssl_dir"
-    if [ ! -f "$ssl_dir/empty.crt" ]; then
-        echo "正在生成自签证书..."
-        if ! command -v openssl > /dev/null 2>&1; then
-            install_openssl
-        fi
-        openssl genrsa -out "$ssl_dir/empty.key" 2048 > /dev/null 2>&1
-        openssl req -new -x509 -key "$ssl_dir/empty.key" -out "$ssl_dir/empty.crt" -days 3650 -subj "/CN=localhost" > /dev/null 2>&1
-        chmod 600 "$ssl_dir/empty.key" "$ssl_dir/empty.crt"
-    fi
-}
-
 # ==========================================
 # 核心逻辑
 # ==========================================
 if [ "$choice" = "1" ]; then
     echo "正在配置拦截..."
-    
+
     # 1. 清理旧配置
     [ -n "$LINK_FILE" ] && [ -L "$LINK_FILE" ] && rm -f "$LINK_FILE"
     [ -f "$CONF_FILE" ] && rm -f "$CONF_FILE"
 
-    # 2. 生成证书
-    generate_cert
-
-    # 3. 写入新配置
+    # 2. 写入新配置
     cat > "$CONF_FILE" << 'EOF'
 server {
     listen 80 default_server;
@@ -93,10 +65,8 @@ server {
     listen 443 ssl default_server;
     listen [::]:443 ssl default_server;
 
-    ssl_certificate /etc/nginx/ssl/empty.crt;
-    ssl_certificate_key /etc/nginx/ssl/empty.key;
-
     server_name _;
+    ssl_reject_handshake on;
     
     # 关闭日志
     access_log off;
@@ -108,7 +78,7 @@ server {
 EOF
     echo "拦截配置已写入: $CONF_FILE"
 
-    # 4. 如果是 Debian 系，需要创建软链接
+    # 3. 如果是 Debian 系，需要创建软链接
     if [ "$OS_TYPE" = "debian" ]; then
         ln -s "$CONF_FILE" "$LINK_FILE"
         echo "已创建软链接 sites-enabled。"
@@ -117,13 +87,13 @@ EOF
 elif [ "$choice" = "2" ]; then
     echo "正在移除拦截..."
     deleted=0
-    
+
     # 删除 Debian 的软链接
     if [ -n "$LINK_FILE" ] && [ -L "$LINK_FILE" ]; then
         rm -f "$LINK_FILE"
         deleted=1
     fi
-    
+
     # 删除源文件
     if [ -f "$CONF_FILE" ]; then
         if grep -q "return 444" "$CONF_FILE"; then
